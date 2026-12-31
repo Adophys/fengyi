@@ -415,7 +415,7 @@ dialog h3{margin:22px 0 9px;font-size:15px}
 .mobtag{display:none}@media(max-width:620px){.pctag{display:none}.mobtag{display:inline}}
 
 </style><meta name="fengyi-guide-endpoint" content="">
-<link rel="stylesheet" href="guide/guide.css?v=2">
+<link rel="stylesheet" href="guide/guide.css?v=3">
 </head>
 <body>
 <main id="app" tabindex="-1" style="outline:none"></main>
@@ -423,7 +423,7 @@ dialog h3{margin:22px 0 9px;font-size:15px}
 <div class="infohead"><button class="circle" aria-label="关闭" id="dismiss"><svg viewBox="0 0 24 24"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
 <h2 id="aboutTitle">关于这组图</h2></div>
 <p>“凤翼”是畲族数字文化空间的设计构想。展厅、服饰和婚俗插画为 AI 辅助绘制的概念图。纪念图由网页根据你的选择绘制。</p>
-<div id="guideNote"><h3>和小凤看展</h3><p>小凤是为《凤翼》创作的虚拟向导，头饰与衣纹是艺术设计。讲解以福建福安等地的公开资料和本展设计说明为依据。点击讲解下方的出处可查看原文。</p><p id="guidePrivacy">文字提问在本页匹配馆内资料。当前标签页会记住参观过的展区。对话记录仅在本页保留最近 12 轮，刷新或清空后消失。语音识别和朗读由浏览器提供，设备可能调用在线语音服务。请勿输入个人隐私。</p></div>
+<div id="guideNote"><h3>和小凤看展</h3><p>小凤是为《凤翼》创作的虚拟向导，头饰与衣纹是艺术设计。讲解以福建福安等地的公开资料和本展设计说明为依据。点击讲解下方的出处可查看原文。</p><p id="guidePrivacy">文字提问在本页匹配馆内资料。当前标签页会记住参观过的展区。对话记录仅在本页保留最近 12 轮，刷新或清空后消失。语音识别和朗读使用设备本地能力，效果取决于设备提供的中文语音。请勿输入个人隐私。</p><a id="voiceDemos" href="voices.html" target="_blank" rel="noopener noreferrer">试听千问的三种普通话音色 ↗</a></div>
 <div id="silverNote"><h3>凤纹银牌与入馆体验</h3>
 <p>银凤冠缝饰银牌的做法见《福建日报》对福安银器的报道。本展依据概念图为一枚凤纹银牌建模，凤羽、穿孔、红绳、厚度和背面均为设计推想，比例未经实物测量。</p>
 <p>展厅沿用概念图，入馆镜头由程序模拟。环境声为生成的湖水与风声，可随时关闭。</p>
@@ -5218,10 +5218,11 @@ const lakeSound=(()=>{
  }
  function level(){
   if(!gain)return
-  const now=ctx.currentTime,vol=active&&!document.hidden?(key==='hall0'?.58:key==='hall1'?.22:.14):0
+  const now=ctx.currentTime,vol=active&&!document.hidden?(key==='hall0'?.58:key==='hall1'?.22:.14)*(document.body.classList.contains('fg-speaking')?.2:1):0
   gain.gain.cancelScheduledValues(now)
-  gain.gain.setTargetAtTime(vol,now,vol===0?.025:key==='hall0'?.18:.53)
+  gain.gain.setTargetAtTime(vol,now,vol===0?.025:document.body.classList.contains('fg-speaking')?.06:key==='hall0'?.18:.53)
  }
+ window.addEventListener('fengyi-speech',level)
  function silence(){
   let old=source;source=null
   if(old){old.stop(ctx.currentTime+.14);old.onended=()=>old.disconnect()}
@@ -5327,5 +5328,6 @@ window.addEventListener('hashchange',render);render()
 <script src="guide/facts.js"></script>
 <script src="guide/interpret.js?v=2"></script>
 <script src="guide/portrait.js"></script>
-<script src="guide/guide.js?v=2"></script>
+<script src="guide/voice.js?v=3"></script>
+<script src="guide/guide.js?v=3"></script>
 </body></html>

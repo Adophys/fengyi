@@ -16,6 +16,9 @@ host.innerHTML='<section id="fg-panel" aria-label="小凤导览" hidden>'+
  '<div class="fg-row"><div class="fg-image" aria-hidden="true"></div>'+
  '<h2>小凤</h2><button type="button" class="fg-location" title="回顾我的足迹" aria-label="回顾我的足迹"></button><button type="button" class="fg-history" aria-label="对话记录" title="对话记录" aria-haspopup="dialog">'+historyIcon+'</button><button type="button" class="fg-read" aria-label="听讲解" aria-pressed="false">'+sound+'<span>听讲解</span></button>'+
  '<button type="button" class="fg-close" aria-label="收起导览">'+x+'</button></div>'+
+ '<div class="fg-player" hidden><span class="fg-state">朗读已开</span>'+
+ '<select aria-label="千问回答音色" class="fg-style" hidden><option value="">设备朗读</option><option value="Cherry">芊悦</option><option value="Serena">苏瑶</option><option value="Momo">茉兔</option></select>'+
+ '<button type="button" class="fg-rate" aria-label="切换语速">1×</button><button type="button" class="fg-replay">重听</button></div>'+
  '<div class="fg-body"><div class="fg-caption"><p class="fg-question" hidden></p><button class="fg-exit" type="button" hidden>结束路线</button></div><p class="fg-answer" aria-live="polite"></p><div class="fg-credit"></div></div>'+
  '<div class="fg-choices" aria-label="接着聊"></div>'+
  '<form class="fg-form" autocomplete="off"><button type="button" class="fg-mic" aria-label="语音提问" title="使用浏览器语音识别" aria-pressed="false">'+mic+'</button>'+
@@ -42,7 +45,7 @@ button.setAttribute('aria-label','找小凤带路')
 button.setAttribute('aria-expanded','false')
 button.innerHTML='<span class="fg-hello">'+wave+'<span>我是小凤，跟我逛逛</span></span><span class="fg-mini">问小凤</span>'
 const getScene=()=>E.scenes.includes(location.hash.slice(1))?location.hash.slice(1):'hall0'
-let scene=getScene(),visited=[],active=false,auto=false,utter=null,rec=null,latest=null,pending=null,batch=0,waveTimer
+let scene=getScene(),visited=[],active=false,auto=false,rec=null,latest=null,pending=null,batch=0,waveTimer
 const turns=[]
 let topic='',tour=-1
 const stops=[
@@ -67,10 +70,24 @@ const cloud=local||/^https:\/\/[a-z0-9.-]+\/guide$/i.test(endpoint)
 const single=local&&config.mode!=='continuous'
 let trialSent=single&&config.mode==='used'
 const Speech=!local&&(window.SpeechRecognition||window.webkitSpeechRecognition)
-const speakOK=!local&&'speechSynthesis' in window&&'SpeechSynthesisUtterance' in window
+const player=$('.fg-player'),style=$('.fg-style'),rate=$('.fg-rate'),replay=$('.fg-replay'),playState=$('.fg-state')
+const canVoice=cloud&&!single&&(local||document.querySelector('meta[name=fengyi-guide-endpoint]')?.dataset.voice==='on')
+style.hidden=!canVoice
+let speed=1,playing=false
+const speaker=window.FengVoice({
+ doll,
+ onState(value,kind){
+  playing=value
+  replay.textContent=value?'停止':'重听'
+  player.classList.toggle('is-playing',value)
+  playState.textContent=value?(kind==='audio'?'小凤讲解中':'设备朗读中'):'朗读已开'
+ },
+ onError(text){message(text)}
+})
+const speakOK=speaker.available
 if(cloud){
  const context=single?'短问题和一条相关展签':'当前问题、最近三轮提问、展区足迹和相关展签'
- document.querySelector('#guidePrivacy').textContent='使用千问讲解时，'+context+'会提交给导游服务和模型提供方。回答可能有误，详见资料出处。对话记录保留在本页，刷新或清空后消失。'+(local?'本机试用仅支持文字。':'浏览器语音识别和朗读可能调用在线服务。')+'请勿输入个人隐私。'
+ document.querySelector('#guidePrivacy').textContent='使用千问讲解时，'+context+'会提交给导游服务和模型提供方。回答可能有误，详见资料出处。对话记录保留在本页，刷新或清空后消失。'+(local?'设备朗读仅使用本机中文音色。连续模式可另选千问音色，合成回答会消耗语音额度。':'语音输入和设备朗读仅使用本机能力，选择千问音色后由百炼合成模型回答。')+'请勿输入个人隐私。'
 }
 if(local){
  voice.hidden=true
@@ -93,6 +110,7 @@ function animate(){
  waveTimer=setTimeout(()=>doll.classList.remove('is-waving'),1850)
 }
 function updateButtons(){
+ player.hidden=!auto
  read.hidden=!speakOK
  read.setAttribute('aria-label',auto?'关讲解':'听讲解')
  read.setAttribute('aria-pressed',String(auto))
@@ -102,24 +120,11 @@ function updateButtons(){
  voice.setAttribute('aria-label',rec?'停止语音输入':'语音提问')
  $('.fg-send').disabled=!input.value.trim()
 }
-function silence(){
- const was=utter
- utter=null
- if(was)window.speechSynthesis.cancel()
- doll.classList.remove('is-talking')
-}
+function silence(){speaker.stop()}
 function narrate(){
  silence()
- if(!auto||!speakOK||!active||!latest?.reply||document.hidden||rec)return
- const u=utter=new SpeechSynthesisUtterance(latest.reply)
- u.lang='zh-CN';u.rate=1;u.pitch=1.09
- const zh=window.speechSynthesis.getVoices().filter(v=>/^zh[-_]CN/i.test(v.lang))
- const pick=zh.find(v=>/Xiaoxiao|Tingting|婷婷|Xiaoyi/i.test(v.name))||zh.find(v=>v.localService)||zh[0]
- if(pick)u.voice=pick
- u.onstart=()=>{if(utter===u)doll.classList.add('is-talking')}
- u.onend=()=>{if(utter===u){utter=null;doll.classList.remove('is-talking')}}
- u.onerror=()=>{if(utter===u){u.onend();auto=false;updateButtons();message('暂时无法朗读，请检查设备的中文语音设置。')}}
- try{window.speechSynthesis.speak(u)}catch{u.onerror()}
+ if(!auto||!speakOK||!active||!latest?.reply||document.hidden||rec||log.open||controller)return
+ speaker.speak(latest,speed)
 }
 function endMic(){
  const old=rec;rec=null
@@ -128,12 +133,14 @@ function endMic(){
  updateButtons()
 }
 function listen(){
- if(!Speech){message('浏览器暂不支持语音识别，可以用键盘上的语音输入。');input.focus();return}
+ if(!Speech||!('processLocally' in Speech.prototype)){
+  input.focus();message('浏览器没有本机语音识别，可用键盘上的话筒输入。');return
+ }
  if(rec){endMic();message();return}
- silence()
+ cancel();silence()
  try{
   const r=rec=new Speech()
-  r.lang='zh-CN';r.interimResults=true;r.continuous=false
+  r.processLocally=true;r.lang='zh-CN';r.interimResults=true;r.continuous=false
   updateButtons();input.readOnly=true
   message('正在听，试试说“带我看银牌”。再点话筒可取消。')
   r.onresult=e=>{
@@ -147,7 +154,7 @@ function listen(){
   r.onerror=e=>{
    if(r!==rec)return
    endMic()
-   message(e.error==='not-allowed'||e.error==='service-not-allowed'?'未获麦克风权限，可直接打字提问。':'语音识别暂不可用，可以打字或用键盘语音输入。')
+   message(e.error==='not-allowed'||e.error==='service-not-allowed'?'未获麦克风权限，可直接打字提问。':'本机中文识别暂不可用，可以打字或用键盘语音输入。')
   }
   r.onend=()=>{if(r===rec){endMic();message('没有听清，请再说一次或打字提问。')}}
   r.start()
@@ -391,11 +398,12 @@ async function ask(s,shortcut=false){
  }else if(cloud&&!shortcut&&!direct){
   const payload={question:q,scene,previous,hint:data.factId||''}
   if(!single)Object.assign(payload,{visited,history:recentQuestions()})
+  if(canVoice&&auto&&style.value)Object.assign(payload,{narrate:true,voice:style.value})
   trialSent=true
   if(single)input.placeholder='馆内讲解 · 可以继续看展'
   $('.fg-try')?.remove()
   const ac=controller=new AbortController()
-  const t=setTimeout(()=>ac.abort(),local?20000:8500)
+  const t=setTimeout(()=>ac.abort(),(local?21000:12500)+(payload.narrate?10500:0))
   panel.setAttribute('aria-busy','true');doll.classList.add('is-thinking')
   message('小凤在翻阅馆内资料…')
   try{
@@ -405,7 +413,13 @@ async function ask(s,shortcut=false){
    if(!E.actions.has(res.action)||!(res.factId===''||Object.hasOwn(E.records,res.factId))||typeof res.reply!=='string'||!res.reply.trim()||res.reply.length>260)throw Error('reply')
    data={action:res.action,reply:res.reply,factId:res.factId};byModel=true
    const usage=r.headers.get('X-Fengyi-Tokens')
-   if(local&&usage)notice='本次使用 '+usage+' Token'
+   if(local&&usage)notice='文字用量 '+usage+' Token'
+   if(payload.narrate){
+    if(typeof res.audio==='string'&&res.audio.length<3000000&&res.audio.startsWith('UklG')){
+     data.audio=res.audio
+     data.voice=payload.voice
+    }else notice='千问语音暂不可用，保留文字并尝试设备朗读。'
+   }
   }catch{notice||='在线讲解暂不可用，已改用馆内资料。'}finally{clearTimeout(t)}
   if(requestId!==batch||!active)return
   cancel();message()
@@ -426,7 +440,25 @@ button.onclick=()=>toggle(true)
 $('.fg-close').onclick=()=>toggle(false)
 voice.onclick=listen
 $('.fg-location').onclick=()=>ask('我去过哪儿',true)
-read.onclick=()=>{endMic();message();auto=!auto;updateButtons();narrate()}
+read.onclick=()=>{
+ endMic();message();auto=!auto
+ if(auto)speaker.unlock()
+ updateButtons();narrate()
+}
+replay.onclick=()=>{
+ if(playing){silence();return}
+ endMic();speaker.unlock();narrate()
+}
+rate.onclick=()=>{
+ speed=speed===1?1.2:speed===1.2?.85:1
+ rate.textContent=speed+'×'
+ if(playing)narrate()
+}
+style.onchange=()=>{
+ speaker.unlock()
+ const name=style.selectedOptions[0].textContent
+ message(style.value?'下次千问回答使用「'+name+'」，语音合成另计额度。':'后续回答使用设备朗读。')
+}
 input.oninput=updateButtons
 form.onsubmit=e=>{e.preventDefault();ask(input.value)}
 form.addEventListener('keydown',e=>{if(e.isComposing)e.stopPropagation()})
