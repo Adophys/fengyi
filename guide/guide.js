@@ -17,7 +17,7 @@ host.innerHTML='<section id="fg-panel" aria-label="小凤导览" hidden>'+
  '<h2>小凤</h2><button type="button" class="fg-location" title="回顾我的足迹" aria-label="回顾我的足迹"></button><button type="button" class="fg-history" aria-label="对话记录" title="对话记录" aria-haspopup="dialog">'+historyIcon+'</button><button type="button" class="fg-read" aria-label="听讲解" aria-pressed="false">'+sound+'<span>听讲解</span></button>'+
  '<button type="button" class="fg-close" aria-label="收起导览">'+x+'</button></div>'+
  '<div class="fg-player" hidden><span class="fg-state">朗读已开</span>'+
- '<select aria-label="千问回答音色" class="fg-style" hidden><option value="">设备朗读</option><option value="Cherry">芊悦</option><option value="Serena">苏瑶</option><option value="Momo">茉兔</option></select>'+
+ '<select aria-label="千问回答音色" class="fg-style" hidden><option value="Serena">苏瑶</option><option value="Cherry">芊悦</option><option value="Momo">茉兔</option><option value="">设备朗读</option></select>'+
  '<button type="button" class="fg-rate" aria-label="切换语速">1×</button><button type="button" class="fg-replay">重听</button></div>'+
  '<div class="fg-body"><div class="fg-caption"><p class="fg-question" hidden></p><button class="fg-exit" type="button" hidden>结束路线</button></div><p class="fg-answer" aria-live="polite"></p><div class="fg-credit"></div></div>'+
  '<div class="fg-choices" aria-label="接着聊"></div>'+
@@ -73,6 +73,12 @@ const Speech=!local&&(window.SpeechRecognition||window.webkitSpeechRecognition)
 const player=$('.fg-player'),style=$('.fg-style'),rate=$('.fg-rate'),replay=$('.fg-replay'),playState=$('.fg-state')
 const canVoice=cloud&&!single&&(local||document.querySelector('meta[name=fengyi-guide-endpoint]')?.dataset.voice==='on')
 style.hidden=!canVoice
+if(!canVoice)style.value=''
+const voices={Serena:'苏瑶',Cherry:'芊悦',Momo:'茉兔'}
+function audioNotice(code){
+ const reasons={auth:'语音认证未通过',access:'语音权限或额度受限',model:'语音模型不可用',quota:'语音额度受限',limit:'语音请求较多',timeout:'语音合成超时'}
+ return (Object.hasOwn(reasons,code)?reasons[code]:'千问语音暂不可用')+'，保留文字并尝试设备朗读。'
+}
 let speed=1,playing=false
 const speaker=window.FengVoice({
  doll,
@@ -80,14 +86,14 @@ const speaker=window.FengVoice({
   playing=value
   replay.textContent=value?'停止':'重听'
   player.classList.toggle('is-playing',value)
-  playState.textContent=value?(kind==='audio'?'小凤讲解中':'设备朗读中'):'朗读已开'
+  playState.textContent=value?(kind==='audio'?(voices[latest?.voice]||'小凤')+'讲解中':'设备朗读中'):'朗读已开'
  },
  onError(text){message(text)}
 })
 const speakOK=speaker.available
 if(cloud){
  const context=single?'短问题和一条相关展签':'当前问题、最近三轮提问、展区足迹和相关展签'
- document.querySelector('#guidePrivacy').textContent='使用千问讲解时，'+context+'会提交给导游服务和模型提供方。回答可能有误，详见资料出处。对话记录保留在本页，刷新或清空后消失。'+(local?'设备朗读仅使用本机中文音色。连续模式可另选千问音色，合成回答会消耗语音额度。':'语音输入和设备朗读仅使用本机能力，选择千问音色后由百炼合成模型回答。')+'请勿输入个人隐私。'
+ document.querySelector('#guidePrivacy').textContent='使用千问讲解时，'+context+'会提交给导游服务和模型提供方。回答可能有误，详见资料出处。对话记录保留在本页，刷新或清空后消失。'+(local?'设备朗读仅使用本机中文音色。连续模式可另选千问音色，合成回答会消耗语音额度。':'语音输入和展签朗读使用设备本地能力。打开「听讲解」后，千问回答默认由百炼以苏瑶音色合成，可改为设备朗读。')+'请勿输入个人隐私。'
 }
 if(local){
  voice.hidden=true
@@ -397,15 +403,16 @@ async function ask(s,shortcut=false){
   notice='本次试问已结束，正在使用馆内资料。'
  }else if(cloud&&!shortcut&&!direct){
   const payload={question:q,scene,previous,hint:data.factId||''}
+  if(auto)speaker.unlock()
   if(!single)Object.assign(payload,{visited,history:recentQuestions()})
   if(canVoice&&auto&&style.value)Object.assign(payload,{narrate:true,voice:style.value})
   trialSent=true
   if(single)input.placeholder='馆内讲解 · 可以继续看展'
   $('.fg-try')?.remove()
   const ac=controller=new AbortController()
-  const t=setTimeout(()=>ac.abort(),(local?21000:12500)+(payload.narrate?10500:0))
+  const t=setTimeout(()=>ac.abort(),(local?21000:12500)+(payload.narrate?14000:0))
   panel.setAttribute('aria-busy','true');doll.classList.add('is-thinking')
-  message('小凤在翻阅馆内资料…')
+  message(payload.narrate?'小凤正在准备讲解和语音…':'小凤在翻阅馆内资料…')
   try{
    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal,body:JSON.stringify(payload)})
    if(!r.ok){notice=failure(r);throw Error('guide')}
@@ -418,7 +425,7 @@ async function ask(s,shortcut=false){
     if(typeof res.audio==='string'&&res.audio.length<3000000&&res.audio.startsWith('UklG')){
      data.audio=res.audio
      data.voice=payload.voice
-    }else notice='千问语音暂不可用，保留文字并尝试设备朗读。'
+    }else notice=audioNotice(res.voiceStatus)
    }
   }catch{notice||='在线讲解暂不可用，已改用馆内资料。'}finally{clearTimeout(t)}
   if(requestId!==batch||!active)return
@@ -442,7 +449,10 @@ voice.onclick=listen
 $('.fg-location').onclick=()=>ask('我去过哪儿',true)
 read.onclick=()=>{
  endMic();message();auto=!auto
- if(auto)speaker.unlock()
+ if(auto){
+  speaker.unlock()
+  if(canVoice&&style.value)message('展签由设备朗读，手动提问的千问回答使用「'+voices[style.value]+'」。'+(local?'语音合成另计额度。':''))
+ }
  updateButtons();narrate()
 }
 replay.onclick=()=>{
