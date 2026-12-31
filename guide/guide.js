@@ -8,22 +8,28 @@ const x=path('M6 6l12 12M6 18L18 6')
 const sound=path('M3 9h4l5-4v14l-5-4H3z M16 9a5 5 0 0 1 0 6 M19 6a9 9 0 0 1 0 12')
 const mic=path('M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6')
 const send=path('M12 19V5M5 12l7-7 7 7')
+const historyIcon=path('M3 4v5h5M3.3 9a9 9 0 1 1 .3 7M12 7v5l3 2')
 const wave=path('M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4')
 const host=document.createElement('div')
 host.id='feng-guide'
 host.innerHTML='<section id="fg-panel" aria-label="小凤导览" hidden>'+
  '<div class="fg-row"><div class="fg-image" aria-hidden="true"></div>'+
- '<h2>小凤</h2><button type="button" class="fg-location" title="回顾我的足迹" aria-label="回顾我的足迹"></button><button type="button" class="fg-read" aria-pressed="false">'+sound+'<span>听讲解</span></button>'+
+ '<h2>小凤</h2><button type="button" class="fg-location" title="回顾我的足迹" aria-label="回顾我的足迹"></button><button type="button" class="fg-history" aria-label="对话记录" title="对话记录" aria-haspopup="dialog">'+historyIcon+'</button><button type="button" class="fg-read" aria-label="听讲解" aria-pressed="false">'+sound+'<span>听讲解</span></button>'+
  '<button type="button" class="fg-close" aria-label="收起导览">'+x+'</button></div>'+
- '<div class="fg-body"><p class="fg-question" hidden></p><p class="fg-answer" aria-live="polite"></p><div class="fg-credit"></div></div>'+
+ '<div class="fg-body"><div class="fg-caption"><p class="fg-question" hidden></p><button class="fg-exit" type="button" hidden>结束路线</button></div><p class="fg-answer" aria-live="polite"></p><div class="fg-credit"></div></div>'+
  '<div class="fg-choices" aria-label="接着聊"></div>'+
  '<form class="fg-form" autocomplete="off"><button type="button" class="fg-mic" aria-label="语音提问" title="使用浏览器语音识别" aria-pressed="false">'+mic+'</button>'+
  '<input type="text" maxlength="240" enterkeyhint="send" placeholder="问小凤，或说你想去哪儿" aria-label="向小凤提问"><button type="submit" class="fg-send" aria-label="发送">'+send+'</button></form>'+
- '<p class="fg-status" role="status" hidden></p></section>'
+ '<p class="fg-status" role="status" hidden></p></section>'+
+ '<dialog id="fg-log" aria-labelledby="fg-log-title"><div class="fg-log-top"><h2 id="fg-log-title">对话记录</h2>'+
+ '<button type="button" class="fg-clear">清空记录</button><button type="button" class="fg-done" aria-label="关闭记录" autofocus>'+x+'</button></div>'+
+ '<p class="fg-log-tip">最近 12 轮对话只在本页保留，刷新后清空。</p><div class="fg-entries" tabindex="0"></div></dialog>'
 document.body.appendChild(host)
 const $=s=>host.querySelector(s)
 const panel=$('#fg-panel'), question=$('.fg-question'), answer=$('.fg-answer'),credit=$('.fg-credit')
 const choices=$('.fg-choices'),form=$('form'),input=$('input'),read=$('.fg-read'),voice=$('.fg-mic'),info=$('.fg-status')
+const exitTour=$('.fg-exit')
+const log=$('#fg-log'),entries=$('.fg-entries'),clear=$('.fg-clear')
 const doll=document.createElement('span')
 doll.className='fg-character'
 doll.innerHTML=window.FengPortrait
@@ -37,6 +43,16 @@ button.setAttribute('aria-expanded','false')
 button.innerHTML='<span class="fg-hello">'+wave+'<span>我是小凤，跟我逛逛</span></span><span class="fg-mini">问小凤</span>'
 const getScene=()=>E.scenes.includes(location.hash.slice(1))?location.hash.slice(1):'hall0'
 let scene=getScene(),visited=[],active=false,auto=false,utter=null,rec=null,latest=null,pending=null,batch=0,waveTimer
+const turns=[]
+let topic='',tour=-1
+const stops=[
+ {action:'crown',id:'silver',label:'银凤冠'},
+ {action:'closeup',id:'tail',label:'凤尾'},
+ {action:'jacket',id:'dress',label:'上衣'},
+ {action:'flower',id:'flower',label:'角隅花'},
+ {action:'act1',id:'act1',label:'凤凰头'},
+ {action:'loom',id:'pattern',label:'拼花'}
+]
 const memory='fengyi.rooms.1'
 try{visited=JSON.parse(sessionStorage.getItem(memory)||'[]').filter(v=>E.scenes.includes(v))}catch{visited=[]}
 const remember=()=>{
@@ -44,10 +60,28 @@ const remember=()=>{
  try{sessionStorage.setItem(memory,JSON.stringify(visited))}catch{}
 }
 const endpoint=document.querySelector('meta[name=fengyi-guide-endpoint]')?.content.trim()||''
-const cloud=/^https:\/\/[a-z0-9.-]+\/guide$/i.test(endpoint)
-if(cloud)document.querySelector('#guidePrivacy').textContent='使用千问讲解时，问题、当前场景、上次讲解条目编号和本次走过的展区会发给导游服务与模型提供方。回答可能有误，详见资料出处。浏览器语音识别和朗读可能调用在线服务。请勿输入个人隐私。'
-const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
-const speakOK='speechSynthesis' in window&&'SpeechSynthesisUtterance' in window
+const config=document.querySelector('meta[name=fengyi-local]')?.dataset
+const local=location.hostname==='127.0.0.1'&&endpoint===location.origin+'/guide'&&!!config
+const setup=local&&/^http:\/\/127\.0\.0\.1:\d+$/.test(config.setup)?config.setup:''
+const cloud=local||/^https:\/\/[a-z0-9.-]+\/guide$/i.test(endpoint)
+const single=local&&config.mode!=='continuous'
+let trialSent=single&&config.mode==='used'
+const Speech=!local&&(window.SpeechRecognition||window.webkitSpeechRecognition)
+const speakOK=!local&&'speechSynthesis' in window&&'SpeechSynthesisUtterance' in window
+if(cloud){
+ const context=single?'短问题和一条相关展签':'当前问题、最近三轮提问、展区足迹和相关展签'
+ document.querySelector('#guidePrivacy').textContent='使用千问讲解时，'+context+'会提交给导游服务和模型提供方。回答可能有误，详见资料出处。对话记录保留在本页，刷新或清空后消失。'+(local?'本机试用仅支持文字。':'浏览器语音识别和朗读可能调用在线服务。')+'请勿输入个人隐私。'
+}
+if(local){
+ voice.hidden=true
+ input.maxLength=single?60:240
+ input.placeholder=trialSent?'馆内讲解 · 可以继续看展':single?'千问试问一次 · 请输入短问题':'可以接着问，试试“它有什么寓意？”'
+ if(setup){
+  const back=document.createElement('a')
+  back.href=setup;back.className='fg-settings';back.textContent='设置'
+  read.before(back)
+ }
+}
 function message(text=''){
  info.hidden=!text
  info.textContent=text
@@ -60,6 +94,7 @@ function animate(){
 }
 function updateButtons(){
  read.hidden=!speakOK
+ read.setAttribute('aria-label',auto?'关讲解':'听讲解')
  read.setAttribute('aria-pressed',String(auto))
  read.querySelector('span').textContent=auto?'关讲解':'听讲解'
  read.title=auto?'停止朗读和自动讲解':'朗读这段话，之后自动讲解'
@@ -118,39 +153,120 @@ function listen(){
   r.start()
  }catch{endMic();message('语音识别暂不可用，请用文字提问。')}
 }
-function present(data,q='',byModel=false){
- latest=data
- question.hidden=!q;question.textContent=q?'你 · '+q:''
+function addText(parent,tag,text){
+ const el=document.createElement(tag)
+ el.textContent=text;parent.append(el)
+ return el
+}
+// Only link to sources defined by the museum, even when the reply came from a model.
+function cite(target,id,byModel){
+ target.replaceChildren()
+ if(byModel)addText(target,'span','千问生成')
+ if(Object.hasOwn(E.records,id)){
+  const f=E.records[id]
+  const el=addText(target,f.url?'a':'span',f.source+(f.url?' ↗':''))
+  if(f.url){el.href=f.url;el.rel='noreferrer noopener';el.target='_blank'}
+ }
+ target.hidden=!target.childElementCount
+}
+function showLog(){
+ endMic();silence()
+ entries.replaceChildren()
+ clear.disabled=!turns.length&&!controller
+ if(!turns.length)addText(entries,'p','还没有对话。问问小凤，或跟她走一段吧。')
+ for(const t of turns.slice().reverse()){
+  const entry=document.createElement('article')
+  addText(entry,'small',E.names[E.room(t.scene)]+'  ·  '+(t.tour?'跟小凤看展':'你问'))
+  addText(entry,'h3',t.question)
+  addText(entry,'p',t.reply)
+  const source=document.createElement('div')
+  source.className='fg-credit'
+  cite(source,t.factId,t.byModel)
+  entry.append(source);entries.append(entry)
+ }
+ if(!log.open)log.showModal()
+ entries.scrollTop=0
+}
+$('.fg-history').onclick=showLog
+$('.fg-done').onclick=()=>log.close()
+log.onclose=()=>entries.replaceChildren()
+clear.onclick=()=>{
+ cancel();pending=null;turns.length=0;topic='';tour=-1
+ log.close();input.value='';updateButtons();welcome();message('对话记录已清空。')
+}
+function chip(label,run,style=''){
+ const el=addText(choices,'button',label)
+ el.type='button';el.className=style;el.onclick=run
+}
+function tourStep(i){
+ if(!active)return
+ endMic();cancel();silence();message()
+ input.value='';input.blur();updateButtons()
+ if(i>=stops.length){
+  tour=-1
+  if(scene!=='loom')location.hash='loom'
+  else welcome()
+  toggle(false)
+  return
+ }
+ tour=i
+ const {id,action,label}=stops[i]
+ apply({tour:true,q:label,data:{factId:id,action,reply:E.records[id].text}})
+}
+function leaveTour(){
+ tour=-1
+ exitTour.hidden=true
+ question.hidden=!latest.q||latest.guided
+ if(!question.hidden)question.textContent='你 · '+latest.q
+ question.removeAttribute('data-route')
+ renderChoices()
+ message('路线已结束，可以自由看展。')
+}
+exitTour.onclick=leaveTour
+function renderChoices(){
+ choices.replaceChildren()
+ exitTour.hidden=tour<0
+ if(tour>=0){
+  const next=stops[tour+1]
+  chip(next?'下一站 · '+next.label:'自己拼花',()=>tourStep(tour+1),'fg-gold')
+ }else if(scene==='hall0'){
+  chip('跟小凤看展',()=>tourStep(0),'fg-gold')
+ }
+ if(setup&&!trialSent&&tour<0){
+  chip('试问千问',()=>ask('凤凰有什么寓意？'),'fg-try')
+ }
+ const count=Math.max(1,3-choices.childElementCount)
+ for(const option of latest.choices.slice(0,count))chip(option,()=>ask(option,true))
+ choices.scrollLeft=0
+}
+function present(data,q='',byModel=false,guided=false){
+ const id=Object.hasOwn(E.records,data.factId)?data.factId:''
+ if(id)topic=id
+ const options=data.choices||E.followups?.(id,scene)||E.suggestions[scene]
+ latest={...data,choices:options,q,guided}
+ if(q){
+  turns.push({question:q,scene,factId:id,reply:data.reply,byModel,tour:guided})
+  if(turns.length>12)turns.shift()
+ }
+ question.hidden=!q;question.toggleAttribute('data-route',tour>=0)
+ const progress=tour<0?'':(tour+1)+' / '+stops.length+'  ·  '
+ question.textContent=q?(guided?'跟小凤看展  '+progress:progress+'你 · ')+q:''
  question.title=q
  answer.textContent=data.reply
- const f=Object.hasOwn(E.records,data.factId)?E.records[data.factId]:null
- credit.replaceChildren()
- if(byModel){const small=document.createElement('span');small.textContent='千问生成';credit.append(small)}
- if(f){
-  const element=document.createElement(f.url?'a':'span')
-  if(f.url){element.href=f.url;element.rel='noreferrer noopener';element.target='_blank'}
-  element.textContent=f.source+(f.url?' ↗':'')
-  credit.append(element)
- }
- credit.hidden=!credit.childElementCount
- choices.replaceChildren()
- const options=data.choices||E.suggestions[scene]
- for(const option of options){
-  const c=document.createElement('button')
-  c.type='button';c.textContent=option
-  c.onclick=()=>ask(option,true)
-  choices.append(c)
- }
- $('.fg-body').scrollTop=0;choices.scrollLeft=0
+ cite(credit,id,byModel)
+ renderChoices()
+ $('.fg-body').scrollTop=0
  $('.fg-location').textContent=E.names[E.room(scene)]
- narrate()
+ if(log.open)showLog()
+ else narrate()
 }
 function welcome(){
  if(scene==='hall0'){
-  present({reply:visited.length>1?'又回到湖畔啦！我还记得我们逛过的地方。要不要去下一站？':'我叫小凤，就住在这对屋檐下。想先看看会转的银牌，还是跟我沿着红丝线走进主厅？',choices:visited.length>1?['我去过哪儿','带我入馆','带我拼花']:E.suggestions.hall0})
+  const again=visited.length>1
+  present({reply:again?'又回到湖畔啦！可以回顾足迹，也可以跟我再走一趟。':'我叫小凤。跟我走六站，先看银牌上的凤尾，再去衣角找一朵花，最后亲手拼出自己的纹样。路上随时可以问我。',choices:again?['我去过哪儿','带我入馆','带我拼花']:E.suggestions.hall0})
  }else{
   const id=E.describe[scene]
-  present({factId:id,reply:E.records[id].text})
+  present({factId:id,reply:E.records[id].text,choices:E.suggestions[scene]})
  }
 }
 function attach(){
@@ -205,13 +321,13 @@ function operate(action,data){
 }
 function complete(task){
  operate(task.data.action,task.data)
- present(task.data,task.q,task.byModel)
- if(task.fallback)message('在线讲解暂不可用，已改用馆内资料。')
+ present(task.data,task.q,task.byModel,task.tour)
+ if(task.notice)message(task.notice)
 }
 function apply(task){
  let a=task.data.action
  if(!E.actions.has(a))a='none'
- if(!task.byModel&&a==='crown'&&scene==='hall2'){
+ if(!task.tour&&!task.byModel&&a==='crown'&&scene==='hall2'){
   task.data.reply='刚才还在冠上的一片银牌，现在到了你眼前。指尖轻轻一拨就能转动它。想先找尾羽，还是翻到背面？'
   task.data.factId='tail'
  }
@@ -225,43 +341,86 @@ function apply(task){
  }else complete(task)
 }
 let controller=null
+function recentQuestions(){
+ return turns.filter(t=>!t.tour).slice(-3).map(t=>({
+  question:[...t.question].slice(0,80).join(''),scene:t.scene,factId:t.factId
+ }))
+}
+function failure(r){
+ if(!local)return '在线讲解暂不可用，已改用馆内资料。'
+ const code=r.headers.get('X-Fengyi-Provider')
+ const detail=({
+  400:'百炼 400，请核对请求参数。',
+  401:'百炼 401，密钥未通过验证。请在设置里更换北京区密钥。',
+  403:'百炼 403，请检查模型权限和免费额度。',
+  404:'百炼 404，请核对北京区的模型权限。',
+  429:'百炼 429，请稍后再试或查看可用额度。',
+  200:'千问回答的格式或出处未通过校验。'
+ })[code]
+ return (detail||(r.status===429?'已到本机试用限制。':'在线讲解暂不可用。'))+'已改用馆内资料。'
+}
 async function ask(s,shortcut=false){
- const q=s.trim().slice(0,240)
+ const q=s.trim().slice(0,input.maxLength)
  if(!q||!active)return
  endMic();cancel();silence();message()
- const requestId=batch,previous=latest?.factId||''
+ const requestId=batch,previous=topic
  input.value='';input.blur();updateButtons()
- let data=E.interpret(q,scene,visited,previous)
- if(!shortcut&&/^(好[啊呀的]?|可以|好哇|嗯|走吧|出发|带我去|想听|想去)[！。!？?]*$/.test(q)){
-  const next=latest?.choices?.[0]||E.suggestions[scene]?.[0]
-  if(next)data=E.interpret(next,scene,visited,previous)
+ if(/\bsk-[\w.*-]+|\bbearer[\s:]+\S|(?:api[ _-]?key|access[ _-]?token|authorization|密钥|令牌)\s*[:=]\s*\S/iu.test(q.normalize('NFKC').replace(/\p{Cf}/gu,''))){
+  message('请勿在问题里粘贴密钥。'+(setup?'可在「设置」中连接千问。':''))
+  return
  }
- let byModel=false,fallback=false
- const direct=data.action!=='none'||/去过|记得我|足迹|逛过|你的名字|你是谁|你叫什么|你喜欢什么|你的故事|你住哪|你最喜欢|^你好|资料来源|依据|出处|再讲一遍|再说一遍/.test(q)
- if(cloud&&!shortcut&&!direct){
+ const intent=q.replace(/[，。！!？?\s]/g,'')
+ if(/^(跟小凤看展|开始导览|跟你看展|带我看展)$/.test(intent))return tourStep(0)
+ if(tour>=0){
+  if(/^(下一站|继续|下一步|接着走|走吧|继续看展|接着看|好[啊呀的]?|出发|带我去下一站)$/.test(intent))return tourStep(tour+1)
+  if(/^(上一站|退回上一站)$/.test(intent))return tourStep(Math.max(0,tour-1))
+  if(/^(结束路线|退出路线|结束导览|自由看展)$/.test(intent)){
+   return leaveTour()
+  }
+ }
+ if(!shortcut&&/^(好[啊呀的]?|可以|好哇|嗯|走吧|出发|带我去|想听|想去)$/.test(intent)){
+  if(scene==='hall0'&&!turns.length)return tourStep(0)
+  const next=latest?.choices?.[0]
+  if(next)return ask(next,true)
+ }
+ let data=E.interpret(q,scene,visited,previous)
+ let byModel=false,notice=''
+ const direct=data.action!=='none'||/去过|记得我|足迹|逛过|你的名字|你是谁|你叫什么|你喜欢什么|你的故事|你住哪|你最喜欢|^你好|资料来源|依据|出处|再讲一遍|再说一遍|谢谢|多谢|再见|拜拜/.test(q)
+ if(cloud&&!shortcut&&!direct&&single&&trialSent){
+  notice='本次试问已结束，正在使用馆内资料。'
+ }else if(cloud&&!shortcut&&!direct){
+  const payload={question:q,scene,previous,hint:data.factId||''}
+  if(!single)Object.assign(payload,{visited,history:recentQuestions()})
+  trialSent=true
+  if(single)input.placeholder='馆内讲解 · 可以继续看展'
+  $('.fg-try')?.remove()
   const ac=controller=new AbortController()
-  const t=setTimeout(()=>ac.abort(),8500)
+  const t=setTimeout(()=>ac.abort(),local?20000:8500)
   panel.setAttribute('aria-busy','true');doll.classList.add('is-thinking')
   message('小凤在翻阅馆内资料…')
   try{
-   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal,body:JSON.stringify({question:q,scene,visited,previous})})
-   if(!r.ok)throw Error('guide')
+   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal,body:JSON.stringify(payload)})
+   if(!r.ok){notice=failure(r);throw Error('guide')}
    const res=await r.json()
    if(!E.actions.has(res.action)||!(res.factId===''||Object.hasOwn(E.records,res.factId))||typeof res.reply!=='string'||!res.reply.trim()||res.reply.length>260)throw Error('reply')
    data={action:res.action,reply:res.reply,factId:res.factId};byModel=true
-  }catch{fallback=true}finally{clearTimeout(t)}
+   const usage=r.headers.get('X-Fengyi-Tokens')
+   if(local&&usage)notice='本次使用 '+usage+' Token'
+  }catch{notice||='在线讲解暂不可用，已改用馆内资料。'}finally{clearTimeout(t)}
   if(requestId!==batch||!active)return
   cancel();message()
  }
- apply({data,q,byModel,fallback})
+ apply({data,q,byModel,notice})
 }
 window.addEventListener('hashchange',()=>{
  cancel();silence();endMic();message()
  scene=getScene();remember();attach()
  const task=pending;pending=null
- if(!active){latest=null;return}
- if(task&&task.dest===scene)complete(task)
- else welcome()
+ if(active&&task&&task.dest===scene)complete(task)
+ else{
+  tour=-1;topic='';latest=null
+  if(active)welcome()
+ }
 })
 button.onclick=()=>toggle(true)
 $('.fg-close').onclick=()=>toggle(false)
@@ -290,4 +449,8 @@ window.visualViewport?.addEventListener('scroll',fit)
 document.addEventListener('visibilitychange',()=>{if(document.hidden){silence();endMic();message()}})
 window.addEventListener('pagehide',()=>{silence();endMic();cancel()})
 fit();remember();attach();updateButtons();animate()
+if(setup)toggle(true)
+if(!local&&!location.hash&&new URLSearchParams(location.search).get('tour')==='1'){
+ toggle(true);tourStep(0)
+}
 })()
