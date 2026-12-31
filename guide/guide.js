@@ -23,7 +23,7 @@ host.innerHTML='<section id="fg-panel" aria-label="小凤导览" hidden>'+
  '<div class="fg-choices" aria-label="接着聊"></div>'+
  '<form class="fg-form" autocomplete="off"><button type="button" class="fg-mic" aria-label="语音提问" title="使用浏览器语音识别" aria-pressed="false">'+mic+'</button>'+
  '<input type="text" maxlength="240" enterkeyhint="send" placeholder="问小凤，或说你想去哪儿" aria-label="向小凤提问"><button type="submit" class="fg-send" aria-label="发送">'+send+'</button></form>'+
- '<p class="fg-status" role="status" hidden></p></section>'+
+ '<div class="fg-feedback"><p class="fg-status" role="status" hidden></p><button class="fg-skip" type="button" hidden>改看展签</button></div></section>'+
  '<dialog id="fg-log" aria-labelledby="fg-log-title"><div class="fg-log-top"><h2 id="fg-log-title">对话记录</h2>'+
  '<button type="button" class="fg-clear">清空记录</button><button type="button" class="fg-done" aria-label="关闭记录" autofocus>'+x+'</button></div>'+
  '<p class="fg-log-tip">最近 12 轮对话只在本页保留，刷新后清空。</p><div class="fg-entries" tabindex="0"></div></dialog>'
@@ -66,7 +66,7 @@ const endpoint=document.querySelector('meta[name=fengyi-guide-endpoint]')?.conte
 const config=document.querySelector('meta[name=fengyi-local]')?.dataset
 const local=location.hostname==='127.0.0.1'&&endpoint===location.origin+'/guide'&&!!config
 const setup=local&&/^http:\/\/127\.0\.0\.1:\d+$/.test(config.setup)?config.setup:''
-const cloud=local||/^https:\/\/[a-z0-9.-]+\/guide$/i.test(endpoint)
+const cloud=local||location.protocol!=='file:'&&/^https:\/\/[a-z0-9.-]+\/guide$/i.test(endpoint)
 const single=local&&config.mode!=='continuous'
 let trialSent=single&&config.mode==='used'
 const Speech=!local&&(window.SpeechRecognition||window.webkitSpeechRecognition)
@@ -92,7 +92,7 @@ const speaker=window.FengVoice({
 })
 const speakOK=speaker.available
 if(cloud){
- const context=single?'短问题和一条相关展签':'当前问题、最近三轮提问、展区足迹和相关展签'
+ const context=single?'短问题和一条相关展签':(local?'当前问题、最近三轮提问、展区足迹和相关展签':'当前问题、最近三轮在线问答中的提问、展区足迹和相关展签')
  document.querySelector('#guidePrivacy').textContent='使用千问讲解时，'+context+'会提交给导游服务和模型提供方。回答可能有误，详见资料出处。对话记录保留在本页，刷新或清空后消失。'+(local?'设备朗读仅使用本机中文音色。连续模式可另选千问音色，合成回答会消耗语音额度。':'语音输入和展签朗读使用设备本地能力。打开「听讲解」后，千问回答默认由百炼以苏瑶音色合成，可改为设备朗读。')+'请勿输入个人隐私。'
 }
 if(local){
@@ -308,8 +308,10 @@ function toggle(open){
   button.focus({preventScroll:true})
  }
 }
+const skip=$('.fg-skip')
 function cancel(){
  batch++
+ skip.hidden=true;skip.onclick=null
  if(controller)controller.abort()
  controller=null
  panel.removeAttribute('aria-busy')
@@ -355,12 +357,25 @@ function apply(task){
 }
 let controller=null
 function recentQuestions(){
- return turns.filter(t=>!t.tour).slice(-3).map(t=>({
+ // 公开页不补发离线期间的提问，也不把本地操作指令当成云端提问。
+ return turns.filter(t=>!t.tour&&(local||t.byModel)).slice(-3).map(t=>({
   question:[...t.question].slice(0,80).join(''),scene:t.scene,factId:t.factId
  }))
 }
+// 只在自由提问前读取公开开关。状态不明时，问题留在本页。
+async function siteOnline(ac){
+ const timeout=setTimeout(()=>ac.abort(),3000)
+ try{
+  const path='guide/status.json?v='+Math.floor(Date.now()/30000)
+  const r=await fetch(path,{mode:'same-origin',redirect:'error',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal})
+  if(!r.ok)throw Error('status')
+  const state=await r.json()
+  if(typeof state?.online!=='boolean')throw Error('status')
+  return state.online
+ }finally{clearTimeout(timeout)}
+}
 function failure(r){
- if(!local)return '在线讲解暂不可用，已改用馆内资料。'
+ if(!local)return r.status===429?'在线讲解已达使用限制，已改用馆内资料。':'在线讲解暂不可用，已改用馆内资料。'
  const code=r.headers.get('X-Fengyi-Provider')
  const detail=({
   400:'百炼 400，请核对请求参数。',
@@ -401,19 +416,32 @@ async function ask(s,shortcut=false){
  const direct=data.action!=='none'||/去过|记得我|足迹|逛过|你的名字|你是谁|你叫什么|你喜欢什么|你的故事|你住哪|你最喜欢|^你好|资料来源|依据|出处|再讲一遍|再说一遍|谢谢|多谢|再见|拜拜/.test(q)
  if(cloud&&!shortcut&&!direct&&single&&trialSent){
   notice='本次试问已结束，正在使用馆内资料。'
+ }else if(cloud&&!shortcut&&!direct&&!local&&navigator.onLine===false){
+  notice='当前已离线，已改用馆内资料。'
  }else if(cloud&&!shortcut&&!direct){
   const payload={question:q,scene,previous,hint:data.factId||''}
   if(auto)speaker.unlock()
   if(!single)Object.assign(payload,{visited,history:recentQuestions()})
   if(canVoice&&auto&&style.value)Object.assign(payload,{narrate:true,voice:style.value})
-  trialSent=true
-  if(single)input.placeholder='馆内讲解 · 可以继续看展'
-  $('.fg-try')?.remove()
   const ac=controller=new AbortController()
-  const t=setTimeout(()=>ac.abort(),(local?21000:12500)+(payload.narrate?14000:0))
+  let t
   panel.setAttribute('aria-busy','true');doll.classList.add('is-thinking')
-  message(payload.narrate?'小凤正在准备讲解和语音…':'小凤在翻阅馆内资料…')
+  message(payload.narrate?'小凤正在准备语音…':'小凤在翻阅资料…')
+  skip.hidden=false
+  skip.onclick=()=>{notice='已停止等待，改用馆内资料。';ac.abort()}
+  const offline=()=>{notice='当前已离线，已改用馆内资料。';ac.abort()}
+  if(!local)window.addEventListener('offline',offline)
   try{
+   if(!local&&!(await siteOnline(ac))){
+    notice='在线讲解暂未开启，已改用馆内资料。'
+    throw Error('paused')
+   }
+   if(ac.signal.aborted)throw Error('aborted')
+   if(requestId!==batch||!active)return
+   trialSent=true
+   if(single)input.placeholder='馆内讲解 · 可以继续看展'
+   $('.fg-try')?.remove()
+   t=setTimeout(()=>ac.abort(),(local?21000:12500)+(payload.narrate?14000:0))
    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ac.signal,body:JSON.stringify(payload)})
    if(!r.ok){notice=failure(r);throw Error('guide')}
    const res=await r.json()
@@ -427,7 +455,9 @@ async function ask(s,shortcut=false){
      data.voice=payload.voice
     }else notice=audioNotice(res.voiceStatus)
    }
-  }catch{notice||='在线讲解暂不可用，已改用馆内资料。'}finally{clearTimeout(t)}
+  }catch{notice||='在线讲解暂不可用，已改用馆内资料。'}finally{
+   clearTimeout(t);window.removeEventListener('offline',offline)
+  }
   if(requestId!==batch||!active)return
   cancel();message()
  }
@@ -488,7 +518,7 @@ function fit(){
 }
 window.visualViewport?.addEventListener('resize',fit)
 window.visualViewport?.addEventListener('scroll',fit)
-document.addEventListener('visibilitychange',()=>{if(document.hidden){silence();endMic();message()}})
+document.addEventListener('visibilitychange',()=>{if(document.hidden){silence();endMic();if(!controller)message()}})
 window.addEventListener('pagehide',()=>{silence();endMic();cancel()})
 fit();remember();attach();updateButtons();animate()
 if(setup)toggle(true)
